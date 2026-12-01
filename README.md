@@ -9,6 +9,8 @@ PC or phone.
 > The code in this project was written with generative AI. See the
 > [third-party notices](THIRD_PARTY_NOTICES.md) for code attribution and references.
 
+![DualSense Web dashboard showing live stick readings and deadzone controls](docs/images/dashboard.png)
+
 - Live view of both sticks and a resting-drift measurement that suggests a radius.
 - Per-stick circular deadzone applied to the game process (no game patching on disk).
 - Optional auto-apply to every game you open, with the panel closed.
