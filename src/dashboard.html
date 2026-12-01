@@ -1,0 +1,629 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DualSense Diagnostics</title>
+<style>
+  :root { color-scheme: dark; --bg:#101413; --panel:#191e1c; --edge:#303933; --text:#eff5f0; --dim:#a6b3ab; --lime:#c6ee89; --amber:#efba80; font-family:system-ui,sans-serif }
+  * { box-sizing:border-box }
+  body { margin:0; background:radial-gradient(ellipse at 70% 0%,#1b2720 0,transparent 48%),var(--bg); color:var(--text) }
+  main { width:min(100% - 40px, 1000px); margin:54px auto }
+  h1,h2,p { margin:0 }
+  h1 { font-size:clamp(1.9rem,5vw,3rem); line-height:1.03; letter-spacing:-.05em; font-weight:720 }
+  h2 { font-size:1rem; font-weight:660; letter-spacing:-.015em }
+  header, .section-head, .card-head, .readouts, .scale { display:flex; align-items:center; justify-content:space-between; gap:12px }
+  .subtitle { margin-top:10px; color:var(--dim); font-size:.94rem }
+  .status { display:flex; align-items:center; gap:8px; color:var(--amber); font-size:.82rem; font-weight:650; white-space:nowrap }
+  .status[data-live="true"] { color:var(--lime) }
+  .status::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor }
+  .cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-top:29px }
+  .card,.section { border:1px solid var(--edge); background:var(--panel); border-radius:16px }
+  .card { padding:19px 20px 17px }
+  .tag, .readouts, output, .log, .measure-status { font-family:ui-monospace,Consolas,monospace; font-variant-numeric:tabular-nums }
+  .tag { color:var(--dim); font-size:.76rem }
+  canvas { display:block; width:min(100%,248px); aspect-ratio:1; margin:12px auto 14px }
+  .readouts { justify-content:center; color:var(--dim); gap:18px; font-size:.86rem; padding-bottom:16px }
+  .readouts { flex-wrap:wrap; row-gap:4px }
+  .readouts > span { white-space:nowrap }
+  .readouts b { font-weight:600; color:var(--text) }
+  .axis-delta[data-direction="positive"] { color:var(--lime) }
+  .axis-delta[data-direction="negative"] { color:#ff9a9a }
+  .stick-mode { margin-top:12px; display:grid; gap:8px; font-size:.82rem; color:var(--dim) }
+  .stick-mode label { display:flex; align-items:center; justify-content:space-between; gap:8px }
+  .stick-mode select, .stick-mode input { color:var(--text); background:var(--bg); border:1px solid var(--edge); border-radius:6px; padding:5px; font:inherit; width:100% }
+  .stick-mode input { width:5ch; box-sizing:content-box }
+  .stick-mode label[data-shape] { display:grid; grid-template-columns:1fr minmax(85px, 1fr) }
+  .cone-settings:not([hidden]) { display:grid; gap:8px }
+  .scale { color:var(--dim); font-size:.82rem; border-top:1px solid var(--edge); padding-top:13px }
+  output { color:var(--lime); font-size:.81rem; min-width:62px; text-align:right }
+  input { flex:1; min-width:48px; accent-color:var(--lime); cursor:pointer }
+  .section { margin-top:16px; padding:17px 20px }
+  .section-head { align-items:center }
+  .info, .measure-status { margin-top:7px; font-size:.83rem; color:var(--dim); line-height:1.5 }
+  .measure-status { color:var(--lime) }
+  button { border:1px solid #56694b; border-radius:8px; background:#263424; color:var(--lime); font:inherit; font-size:.84rem; font-weight:650; padding:8px 12px; cursor:pointer; white-space:nowrap }
+  button:hover:not(:disabled) { background:#34492f }
+  button:disabled { opacity:.45; cursor:default }
+  button.secondary { background:transparent; color:var(--dim); border-color:var(--edge) }
+  .log { margin:12px 0 0; min-height:102px; max-height:230px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:#111614; color:#c5d0c8; border:1px solid #29322c; border-radius:9px; padding:12px; line-height:1.62; font-size:.8rem }
+  footer { margin-top:13px; color:var(--dim); font-size:.76rem }
+  @media(max-width:600px) { main { width:calc(100% - 24px); margin:27px auto } header { align-items:flex-start; flex-direction:column } .cards { gap:9px; margin-top:19px } .card { padding:12px 9px } .card-head { display:block } .scale { display:grid; grid-template-columns:1fr auto; gap:4px } .scale input { grid-row:2; grid-column:1/-1; width:100%; margin:0 } .section { padding:13px } .readouts { gap:8px; font-size:.75rem } }
+  .auto-row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:12px; flex-wrap:wrap }
+  .toggle { display:inline-flex; align-items:center; gap:10px; cursor:pointer; font-size:.9rem }
+  .toggle input { position:absolute; opacity:0; width:1px; height:1px }
+  .toggle .track { width:40px; height:22px; border-radius:11px; background:#2b392f; border:1px solid #48564b; position:relative; transition:background .15s; flex:none }
+  .toggle .knob { position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#c5d0c8; transition:transform .15s }
+  .toggle input:checked + .track { background:#4f6d3a; border-color:#9cb776 }
+  .toggle input:checked + .track .knob { transform:translateX(18px); background:var(--lime) }
+  .toggle input:focus-visible + .track { outline:2px solid var(--lime); outline-offset:2px }
+  .header-right { display:flex; align-items:center; gap:14px }
+  .lang { display:inline-flex; align-items:center; gap:6px; color:var(--dim); font-size:.8rem }
+  .lang select { background:#1f2622; color:var(--text); border:1px solid var(--edge); border-radius:8px; font:inherit; font-size:.82rem; padding:6px 8px; cursor:pointer }
+  .lang select:focus-visible { outline:2px solid var(--lime); outline-offset:2px }
+  @media(max-width:600px) { .header-right { flex-direction:row-reverse; justify-content:space-between; width:100% } }
+  .fw-status { margin-top:10px; font-size:.86rem; color:var(--lime) }
+  .fw-status[data-ok="false"] { color:var(--amber) }
+  .report { display:none; margin:12px 0 0; max-height:320px; overflow:auto; white-space:pre; background:#111614; color:#c5d0c8; border:1px solid #29322c; border-radius:9px; padding:12px; line-height:1.5; font-size:.74rem }
+  .report.shown { display:block }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1 data-i18n="title">DualSense Diagnostics</h1><p class="subtitle" data-i18n="subtitle">Stick readings and deadzone preview</p></div>
+    <div class="header-right">
+      <label class="lang"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span class="sr" data-i18n="language" hidden>Language</span>
+        <select id="lang" data-i18n-aria="language" aria-label="Language">
+          <option value="en">English</option>
+          <option value="pt">Português</option>
+          <option value="es">Español</option>
+          <option value="fr">Français</option>
+          <option value="de">Deutsch</option>
+        </select>
+      </label>
+      <div id="status" class="status" role="status" data-i18n="connecting">Connecting to the PS5</div>
+    </div>
+  </header>
+  <div class="cards">
+    <section class="card">
+      <div class="card-head"><h2 data-i18n="leftStick">Left stick</h2><span class="tag">LX / LY</span></div>
+      <canvas id="canvas0" role="img" data-i18n-aria="leftAria" aria-label="Left stick position"></canvas>
+      <div class="readouts"><span>X <b id="axis0">—</b> <span id="axisDelta0" class="axis-delta"></span></span><span>Y <b id="axis1">—</b> <span id="axisDelta1" class="axis-delta"></span></span></div>
+      <div class="scale"><label for="radius0" data-i18n="deadzone">Deadzone</label><input id="radius0" type="range" min="0" max="127" value="0"><output id="value0" for="radius0">0 / 127</output></div>
+      <div class="stick-mode">
+        <label data-shape><span data-i18n="shape">Shape</span><select id="shape0"><option value="circle" data-i18n="shapeCircle">Circle</option><option value="cone" data-i18n="shapeCone">Cone (preview)</option></select></label>
+        <div class="cone-settings" id="cone0" hidden>
+          <label><span data-i18n="coneDirection">Direction (0° = up)</span><input id="direction0" type="number" min="0" max="359" step="1" value="0"></label>
+          <label><span data-i18n="coneAperture">Aperture (°)</span><input id="aperture0" type="number" min="1" max="180" step="1" value="40"></label>
+        </div>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2 data-i18n="rightStick">Right stick</h2><span class="tag">RX / RY</span></div>
+      <canvas id="canvas1" role="img" data-i18n-aria="rightAria" aria-label="Right stick position"></canvas>
+      <div class="readouts"><span>X <b id="axis2">—</b> <span id="axisDelta2" class="axis-delta"></span></span><span>Y <b id="axis3">—</b> <span id="axisDelta3" class="axis-delta"></span></span></div>
+      <div class="scale"><label for="radius1" data-i18n="deadzone">Deadzone</label><input id="radius1" type="range" min="0" max="127" value="0"><output id="value1" for="radius1">0 / 127</output></div>
+      <div class="stick-mode">
+        <label data-shape><span data-i18n="shape">Shape</span><select id="shape1"><option value="circle" data-i18n="shapeCircle">Circle</option><option value="cone" data-i18n="shapeCone">Cone (preview)</option></select></label>
+        <div class="cone-settings" id="cone1" hidden>
+          <label><span data-i18n="coneDirection">Direction (0° = up)</span><input id="direction1" type="number" min="0" max="359" step="1" value="0"></label>
+          <label><span data-i18n="coneAperture">Aperture (°)</span><input id="aperture1" type="number" min="1" max="180" step="1" value="40"></label>
+        </div>
+      </div>
+    </section>
+  </div>
+  <section class="section">
+    <div class="section-head"><div><h2 data-i18n="restTitle">Resting measurement</h2><p class="info" data-i18n="restInfo"></p></div><button id="calibrate" disabled data-i18n="measure">Measure drift</button></div>
+    <p class="measure-status" id="measureStatus" role="status" data-i18n="waitPad">Waiting for the controller.</p>
+  </section>
+  <section class="section">
+    <div class="section-head"><div><h2 data-i18n="applyTitle">Apply in game</h2><p class="info" data-i18n="applyInfo"></p></div><div style="display:flex;gap:8px"><button id="apply" disabled data-i18n="apply">Apply deadzone</button><button class="secondary" id="disable" disabled data-i18n="disable">Disable</button></div></div>
+    <p class="measure-status" id="applyStatus" role="status"></p>
+    <div class="auto-row">
+      <label class="toggle"><input type="checkbox" id="auto"><span class="track"><span class="knob"></span></span><span data-i18n="autoLabel">Apply automatically in every game</span></label>
+      <button class="secondary" id="save" data-i18n="save">Save values</button>
+    </div>
+    <p class="info" id="autoStatus" data-i18n="autoInfo"></p>
+  </section>
+  <section class="section">
+    <div class="section-head"><div><h2 data-i18n="fwTitle">Firmware</h2><p class="info" data-i18n="fwInfo"></p></div><div style="display:flex;gap:8px"><button id="report" data-i18n="fwReport">Generate report</button><button class="secondary" id="copyReport" disabled data-i18n="fwCopy">Copy report</button></div></div>
+    <p class="fw-status" id="fwStatus" role="status"></p>
+    <pre class="report" id="reportText" tabindex="0"></pre>
+  </section>
+  <section class="section">
+    <div class="section-head"><h2 data-i18n="logsTitle">Session logs</h2><div style="display:flex;gap:8px"><button class="secondary" id="quit" data-i18n="quit">Stop server</button><button class="secondary" id="copy" disabled data-i18n="copy">Copy</button></div></div>
+    <pre class="log" id="logs" tabindex="0" data-i18n="connectingServer">Connecting to the server…</pre>
+  </section>
+  <footer id="metrics" data-i18n="waitSamples">Waiting for samples.</footer>
+</main>
+<script>
+  'use strict';
+  const byId = (id) => document.getElementById(id);
+  const STICK_CENTER = 128;
+  const CFG = '/data/antidrift/config.json';
+  const I18N = {
+    en: {
+      shape:"Shape", shapeCircle:"Circle", shapeCone:"Cone (preview)", coneDirection:"Direction (0° = up)", coneAperture:"Aperture (°)", conePreview:"Cone is a preview. Save both sticks as Circle to apply in-game.", coneAuto:"Automatic application is paused for saved cone previews.", coneSaveCircle:"Save both sticks as Circle before applying.", conePreviewActive:"The circular filter is still active in the game. Use Disable to remove it.",
+      title:'DualSense Diagnostics', subtitle:'Stick readings and deadzone preview', language:'Language',
+      connecting:'Connecting to the PS5', leftStick:'Left stick', rightStick:'Right stick',
+      leftAria:'Left stick position', rightAria:'Right stick position', deadzone:'Deadzone',
+      restTitle:'Resting measurement', restInfo:'The preview only applies to this panel. Light dot: raw reading. Green ring: filtered output.',
+      measure:'Measure drift', waitPad:'Waiting for the controller.',
+      applyTitle:'Apply in game', applyInfo:'Circular deadzone using the slider radii above. Affects the running game (open a game first). "Apply" also saves the radii. "Disable" restores only this game.',
+      apply:'Apply deadzone', disable:'Disable', autoLabel:'Apply automatically in every game', save:'Save values',
+      autoInfo:`Radii are saved in ${CFG} and read when the app starts.`,
+      logsTitle:'Session logs', quit:'Stop server', copy:'Copy', connectingServer:'Connecting to the server…', waitSamples:'Waiting for samples.',
+      st_starting:'Starting reader', st_no_shell:'Looking for the system UI', st_no_lib:'Looking for libScePad', st_searching:'Looking for the controller in memory',
+      st_live:'Controller connected', st_disconnected:'Controller disconnected', st_read_error:'Read error',
+      metrics:'{s} samples · {t} controller updates · v{v}', noEvents:'No events.',
+      autoOn:'Auto-apply on · saved L {l} · R {r} · applies by itself ~3 s after each game opens, even with the panel closed.',
+      autoOff:`Auto-apply off · saved L {l} · R {r} (in ${CFG}).`,
+      m_idle:'Release the sticks when you start the measurement.',
+      m_no_shell:'Looking for the system UI (SceShellUI). Retrying every 3 seconds.',
+      m_no_lib:'System UI found, locating the controller library. Retrying every 3 seconds.',
+      m_searching:'Looking for the DualSense sample in memory. Move the sticks and wait a few seconds.',
+      m_running:'Keep both sticks released · {n} s', m_complete:'Suggested radius · left {l} / 127 · right {r} / 127',
+      m_insufficient:'Not enough samples. Try again with the DualSense connected.', m_movement:'Too much movement during the measurement. Repeat with the sticks released.',
+      a_on:'Active in game (pid {p}) · L {l} · R {r}', a_ready:'Game detected (pid {p}). Ready to apply (uses the slider radii).',
+      a_noTargets:'Game detected, but no hookable targets (see logs).', a_openGame:'Open a game to apply the deadzone to it.',
+      noResponse:'No response from the PS5', waitServer:'Waiting for the server connection.', calFail:'Could not start the measurement.',
+      copied:'Copied', selected:'Text selected', confirmQuit:'Stop the server on the PS5 and free port 3333?', serverStopped:'Server stopped on the PS5', stopped:'Stopped',
+      applying:'Applying…', appliedOk:'Applied.', applyFail:'Failed to apply. See the logs.', applyNoResp:'No response while applying.',
+      fwTitle:"Firmware", fwInfo:"Generate the report to see the firmware details below. You can copy it from this page.", fwOk:"Firmware {fw} · profile {p} · verified", fwNo:"Firmware {fw} · no verified profile, using the generic one (12.00 values). It may work but has not been tested on this firmware.", fwReport:"Generate report", fwCopy:"Copy report", fwGenerating:"Generating report…", fwReady:"Report ready to view and copy below.", fwFail:"Could not generate the report.",
+      saveFail:'Failed to save the file. See the logs.', saveNoResp:'No response while saving.', disabling:'Disabling…'
+    },
+    pt: {
+      shape:"Formato", shapeCircle:"Círculo", shapeCone:"Cone (prévia)", coneDirection:"Direção (0° = para cima)", coneAperture:"Abertura (°)", conePreview:"Cone é uma prévia. Salve os dois analógicos como Círculo para aplicar no jogo.", coneAuto:"Aplicação automática pausada enquanto houver uma prévia de cone salva.", coneSaveCircle:"Salve os dois analógicos como Círculo antes de aplicar.", conePreviewActive:"O filtro circular ainda está ativo no jogo. Use Desativar para removê-lo.",
+      title:'Diagnóstico DualSense', subtitle:'Leitura dos analógicos e prévia da deadzone', language:'Idioma',
+      connecting:'Conectando à PS5', leftStick:'Analógico esquerdo', rightStick:'Analógico direito',
+      leftAria:'Posição do analógico esquerdo', rightAria:'Posição do analógico direito', deadzone:'Deadzone',
+      restTitle:'Medição em repouso', restInfo:'A prévia vale apenas neste painel. Ponto claro: leitura bruta. Anel verde: saída filtrada.',
+      measure:'Medir drift', waitPad:'Aguardando o controle.',
+      applyTitle:'Aplicar no jogo', applyInfo:'Deadzone circular, usando o raio dos sliders acima. Afeta o jogo em execução (abra um jogo primeiro). "Aplicar" também salva os raios. "Desativar" restaura só neste jogo.',
+      apply:'Aplicar deadzone', disable:'Desativar', autoLabel:'Aplicar automaticamente em todo jogo', save:'Salvar valores',
+      autoInfo:`Os raios ficam salvos em ${CFG} e são lidos quando o app inicia.`,
+      logsTitle:'Logs da sessão', quit:'Encerrar servidor', copy:'Copiar', connectingServer:'Conectando ao servidor…', waitSamples:'Aguardando amostras.',
+      st_starting:'Iniciando leitura', st_no_shell:'Procurando a interface do sistema', st_no_lib:'Procurando a libScePad', st_searching:'Procurando o controle na memória',
+      st_live:'Controle conectado', st_disconnected:'Controle desconectado', st_read_error:'Erro na leitura',
+      metrics:'{s} amostras · {t} atualizações do controle · v{v}', noEvents:'Sem eventos.',
+      autoOn:'Automático ligado · salvo L {l} · R {r} · aplica sozinho ~3 s após abrir cada jogo, mesmo sem o painel aberto.',
+      autoOff:`Automático desligado · salvo L {l} · R {r} (em ${CFG}).`,
+      m_idle:'Solte os analógicos quando iniciar a medição.',
+      m_no_shell:'Procurando a interface do sistema (SceShellUI). Nova tentativa a cada 3 segundos.',
+      m_no_lib:'Interface encontrada, localizando a biblioteca do controle. Nova tentativa a cada 3 segundos.',
+      m_searching:'Procurando a amostra do DualSense na memória. Mova os analógicos e aguarde alguns segundos.',
+      m_running:'Mantenha os dois analógicos soltos · {n} s', m_complete:'Sugestão de raio · esquerdo {l} / 127 · direito {r} / 127',
+      m_insufficient:'Amostras insuficientes. Tente de novo com o DualSense conectado.', m_movement:'Oscilação alta durante a medição. Repita com os analógicos soltos.',
+      a_on:'Ativa no jogo (pid {p}) · L {l} · R {r}', a_ready:'Jogo detectado (pid {p}). Pronto para aplicar (usa o raio dos sliders).',
+      a_noTargets:'Jogo detectado, mas sem alvos hookáveis (ver logs).', a_openGame:'Abra um jogo para aplicar a deadzone nele.',
+      noResponse:'Sem resposta da PS5', waitServer:'Aguardando conexão com o servidor.', calFail:'Não foi possível iniciar a medição.',
+      copied:'Copiado', selected:'Texto selecionado', confirmQuit:'Encerrar o servidor na PS5 e liberar a porta 3333?', serverStopped:'Servidor encerrado na PS5', stopped:'Encerrado',
+      applying:'Aplicando…', appliedOk:'Aplicada.', applyFail:'Falha ao aplicar. Veja os logs.', applyNoResp:'Sem resposta ao aplicar.',
+      fwTitle:"Firmware", fwInfo:"Gere o relatório para ver os detalhes do firmware abaixo. Você pode copiá-lo nesta página.", fwOk:"Firmware {fw} · perfil {p} · verificado", fwNo:"Firmware {fw} · sem perfil verificado, usando o genérico (valores do 12.00). Pode funcionar, mas não foi testado neste firmware.", fwReport:"Gerar relatório", fwCopy:"Copiar relatório", fwGenerating:"Gerando relatório…", fwReady:"Relatório pronto para visualizar e copiar abaixo.", fwFail:"Não foi possível gerar o relatório.",
+      saveFail:'Falha ao gravar o arquivo. Veja os logs.', saveNoResp:'Sem resposta ao salvar.', disabling:'Desativando…'
+    },
+    es: {
+      shape:"Forma", shapeCircle:"Círculo", shapeCone:"Cono (vista previa)", coneDirection:"Dirección (0° = arriba)", coneAperture:"Apertura (°)", conePreview:"El cono es una vista previa. Guarda ambos sticks como Círculo para aplicar en el juego.", coneAuto:"La aplicación automática está pausada para las vistas previas de cono guardadas.", coneSaveCircle:"Guarda ambos sticks como Círculo antes de aplicar.", conePreviewActive:"El filtro circular sigue activo en el juego. Usa Desactivar para quitarlo.",
+      title:'Diagnóstico DualSense', subtitle:'Lectura de los sticks y vista previa de la zona muerta', language:'Idioma',
+      connecting:'Conectando con la PS5', leftStick:'Stick izquierdo', rightStick:'Stick derecho',
+      leftAria:'Posición del stick izquierdo', rightAria:'Posición del stick derecho', deadzone:'Zona muerta',
+      restTitle:'Medición en reposo', restInfo:'La vista previa solo se aplica a este panel. Punto claro: lectura en bruto. Anillo verde: salida filtrada.',
+      measure:'Medir drift', waitPad:'Esperando el mando.',
+      applyTitle:'Aplicar en el juego', applyInfo:'Zona muerta circular con el radio de los controles deslizantes. Afecta al juego en ejecución (abre un juego primero). "Aplicar" también guarda los radios. "Desactivar" solo restaura este juego.',
+      apply:'Aplicar zona muerta', disable:'Desactivar', autoLabel:'Aplicar automáticamente en todos los juegos', save:'Guardar valores',
+      autoInfo:`Los radios se guardan en ${CFG} y se leen al iniciar la app.`,
+      logsTitle:'Registros de la sesión', quit:'Detener servidor', copy:'Copiar', connectingServer:'Conectando con el servidor…', waitSamples:'Esperando muestras.',
+      st_starting:'Iniciando lectura', st_no_shell:'Buscando la interfaz del sistema', st_no_lib:'Buscando libScePad', st_searching:'Buscando el mando en la memoria',
+      st_live:'Mando conectado', st_disconnected:'Mando desconectado', st_read_error:'Error de lectura',
+      metrics:'{s} muestras · {t} actualizaciones del mando · v{v}', noEvents:'Sin eventos.',
+      autoOn:'Automático activado · guardado L {l} · R {r} · se aplica solo ~3 s después de abrir cada juego, incluso con el panel cerrado.',
+      autoOff:`Automático desactivado · guardado L {l} · R {r} (en ${CFG}).`,
+      m_idle:'Suelta los sticks al iniciar la medición.',
+      m_no_shell:'Buscando la interfaz del sistema (SceShellUI). Nuevo intento cada 3 segundos.',
+      m_no_lib:'Interfaz encontrada, localizando la biblioteca del mando. Nuevo intento cada 3 segundos.',
+      m_searching:'Buscando la muestra del DualSense en la memoria. Mueve los sticks y espera unos segundos.',
+      m_running:'Mantén los dos sticks sueltos · {n} s', m_complete:'Radio sugerido · izquierdo {l} / 127 · derecho {r} / 127',
+      m_insufficient:'Muestras insuficientes. Inténtalo de nuevo con el DualSense conectado.', m_movement:'Demasiado movimiento durante la medición. Repite con los sticks sueltos.',
+      a_on:'Activa en el juego (pid {p}) · L {l} · R {r}', a_ready:'Juego detectado (pid {p}). Listo para aplicar (usa el radio de los controles).',
+      a_noTargets:'Juego detectado, pero sin objetivos enganchables (ver registros).', a_openGame:'Abre un juego para aplicarle la zona muerta.',
+      noResponse:'Sin respuesta de la PS5', waitServer:'Esperando la conexión con el servidor.', calFail:'No se pudo iniciar la medición.',
+      copied:'Copiado', selected:'Texto seleccionado', confirmQuit:'¿Detener el servidor en la PS5 y liberar el puerto 3333?', serverStopped:'Servidor detenido en la PS5', stopped:'Detenido',
+      applying:'Aplicando…', appliedOk:'Aplicada.', applyFail:'Error al aplicar. Consulta los registros.', applyNoResp:'Sin respuesta al aplicar.',
+      fwTitle:"Firmware", fwInfo:"Genera el informe para ver los detalles del firmware abajo. Puedes copiarlo desde esta página.", fwOk:"Firmware {fw} · perfil {p} · verificado", fwNo:"Firmware {fw} · sin perfil verificado, se usa el genérico (valores de 12.00). Puede funcionar, pero no se ha probado en este firmware.", fwReport:"Generar informe", fwCopy:"Copiar informe", fwGenerating:"Generando informe…", fwReady:"El informe ya está disponible para ver y copiar abajo.", fwFail:"No se pudo generar el informe.",
+      saveFail:'Error al guardar el archivo. Consulta los registros.', saveNoResp:'Sin respuesta al guardar.', disabling:'Desactivando…'
+    },
+    fr: {
+      shape:"Forme", shapeCircle:"Cercle", shapeCone:"Cône (aperçu)", coneDirection:"Direction (0° = haut)", coneAperture:"Ouverture (°)", conePreview:"Le cône est un aperçu. Enregistrez les deux sticks en mode Cercle pour appliquer en jeu.", coneAuto:"Application automatique en pause pour les aperçus de cône enregistrés.", coneSaveCircle:"Enregistrez les deux sticks en mode Cercle avant d’appliquer.", conePreviewActive:"Le filtre circulaire est toujours actif dans le jeu. Utilisez Désactiver pour le retirer.",
+      title:'Diagnostic DualSense', subtitle:'Lecture des sticks et aperçu de la zone morte', language:'Langue',
+      connecting:'Connexion à la PS5', leftStick:'Stick gauche', rightStick:'Stick droit',
+      leftAria:'Position du stick gauche', rightAria:'Position du stick droit', deadzone:'Zone morte',
+      restTitle:'Mesure au repos', restInfo:'L’aperçu ne s’applique qu’à ce panneau. Point clair : lecture brute. Anneau vert : sortie filtrée.',
+      measure:'Mesurer le drift', waitPad:'En attente de la manette.',
+      applyTitle:'Appliquer en jeu', applyInfo:'Zone morte circulaire selon le rayon des curseurs ci-dessus. Agit sur le jeu en cours (lancez d’abord un jeu). « Appliquer » enregistre aussi les rayons. « Désactiver » ne restaure que ce jeu.',
+      apply:'Appliquer la zone morte', disable:'Désactiver', autoLabel:'Appliquer automatiquement dans chaque jeu', save:'Enregistrer',
+      autoInfo:`Les rayons sont enregistrés dans ${CFG} et lus au démarrage de l’app.`,
+      logsTitle:'Journal de session', quit:'Arrêter le serveur', copy:'Copier', connectingServer:'Connexion au serveur…', waitSamples:'En attente d’échantillons.',
+      st_starting:'Démarrage de la lecture', st_no_shell:'Recherche de l’interface système', st_no_lib:'Recherche de libScePad', st_searching:'Recherche de la manette en mémoire',
+      st_live:'Manette connectée', st_disconnected:'Manette déconnectée', st_read_error:'Erreur de lecture',
+      metrics:'{s} échantillons · {t} mises à jour de la manette · v{v}', noEvents:'Aucun événement.',
+      autoOn:'Auto activé · enregistré L {l} · R {r} · s’applique seul ~3 s après l’ouverture de chaque jeu, même panneau fermé.',
+      autoOff:`Auto désactivé · enregistré L {l} · R {r} (dans ${CFG}).`,
+      m_idle:'Relâchez les sticks au début de la mesure.',
+      m_no_shell:'Recherche de l’interface système (SceShellUI). Nouvel essai toutes les 3 secondes.',
+      m_no_lib:'Interface trouvée, recherche de la bibliothèque de la manette. Nouvel essai toutes les 3 secondes.',
+      m_searching:'Recherche de l’échantillon DualSense en mémoire. Bougez les sticks et patientez quelques secondes.',
+      m_running:'Gardez les deux sticks relâchés · {n} s', m_complete:'Rayon suggéré · gauche {l} / 127 · droit {r} / 127',
+      m_insufficient:'Échantillons insuffisants. Réessayez avec la DualSense connectée.', m_movement:'Trop de mouvement pendant la mesure. Recommencez sticks relâchés.',
+      a_on:'Active en jeu (pid {p}) · L {l} · R {r}', a_ready:'Jeu détecté (pid {p}). Prêt à appliquer (utilise le rayon des curseurs).',
+      a_noTargets:'Jeu détecté, mais aucune cible interceptable (voir le journal).', a_openGame:'Lancez un jeu pour lui appliquer la zone morte.',
+      noResponse:'Pas de réponse de la PS5', waitServer:'En attente de connexion au serveur.', calFail:'Impossible de lancer la mesure.',
+      copied:'Copié', selected:'Texte sélectionné', confirmQuit:'Arrêter le serveur sur la PS5 et libérer le port 3333 ?', serverStopped:'Serveur arrêté sur la PS5', stopped:'Arrêté',
+      applying:'Application…', appliedOk:'Appliquée.', applyFail:'Échec de l’application. Voir le journal.', applyNoResp:'Pas de réponse lors de l’application.',
+      fwTitle:"Firmware", fwInfo:"Générez le rapport pour afficher les détails du firmware ci-dessous. Vous pouvez le copier depuis cette page.", fwOk:"Firmware {fw} · profil {p} · vérifié", fwNo:"Firmware {fw} · aucun profil vérifié, profil générique utilisé (valeurs 12.00). Cela peut fonctionner, mais n’a pas été testé sur ce firmware.", fwReport:"Générer le rapport", fwCopy:"Copier le rapport", fwGenerating:"Génération du rapport…", fwReady:"Le rapport est disponible ci-dessous et peut être copié.", fwFail:"Impossible de générer le rapport.",
+      saveFail:'Échec de l’enregistrement du fichier. Voir le journal.', saveNoResp:'Pas de réponse lors de l’enregistrement.', disabling:'Désactivation…'
+    },
+    de: {
+      shape:"Form", shapeCircle:"Kreis", shapeCone:"Kegel (Vorschau)", coneDirection:"Richtung (0° = oben)", coneAperture:"Öffnung (°)", conePreview:"Der Kegel ist eine Vorschau. Speichere beide Sticks als Kreis, um den Filter im Spiel anzuwenden.", coneAuto:"Automatische Anwendung ist bei gespeicherten Kegelvorschauen pausiert.", coneSaveCircle:"Speichere beide Sticks vor dem Anwenden als Kreis.", conePreviewActive:"Der Kreisfilter ist im Spiel noch aktiv. Wähle Deaktivieren, um ihn zu entfernen.",
+      title:'DualSense-Diagnose', subtitle:'Stick-Werte und Deadzone-Vorschau', language:'Sprache',
+      connecting:'Verbinde mit der PS5', leftStick:'Linker Stick', rightStick:'Rechter Stick',
+      leftAria:'Position des linken Sticks', rightAria:'Position des rechten Sticks', deadzone:'Deadzone',
+      restTitle:'Messung in Ruhe', restInfo:'Die Vorschau gilt nur für dieses Panel. Heller Punkt: Rohwert. Grüner Ring: gefilterte Ausgabe.',
+      measure:'Drift messen', waitPad:'Warte auf den Controller.',
+      applyTitle:'Im Spiel anwenden', applyInfo:'Kreisförmige Deadzone mit dem Radius der Schieberegler oben. Wirkt auf das laufende Spiel (zuerst ein Spiel starten). „Anwenden“ speichert auch die Radien. „Deaktivieren“ stellt nur dieses Spiel wieder her.',
+      apply:'Deadzone anwenden', disable:'Deaktivieren', autoLabel:'In jedem Spiel automatisch anwenden', save:'Werte speichern',
+      autoInfo:`Die Radien werden in ${CFG} gespeichert und beim Start der App gelesen.`,
+      logsTitle:'Sitzungsprotokoll', quit:'Server beenden', copy:'Kopieren', connectingServer:'Verbinde mit dem Server…', waitSamples:'Warte auf Messwerte.',
+      st_starting:'Starte Auslesen', st_no_shell:'Suche die System-Oberfläche', st_no_lib:'Suche libScePad', st_searching:'Suche den Controller im Speicher',
+      st_live:'Controller verbunden', st_disconnected:'Controller getrennt', st_read_error:'Lesefehler',
+      metrics:'{s} Messwerte · {t} Controller-Updates · v{v}', noEvents:'Keine Ereignisse.',
+      autoOn:'Automatik an · gespeichert L {l} · R {r} · wird ~3 s nach jedem Spielstart von selbst angewendet, auch bei geschlossenem Panel.',
+      autoOff:`Automatik aus · gespeichert L {l} · R {r} (in ${CFG}).`,
+      m_idle:'Lass die Sticks los, wenn die Messung startet.',
+      m_no_shell:'Suche die System-Oberfläche (SceShellUI). Neuer Versuch alle 3 Sekunden.',
+      m_no_lib:'Oberfläche gefunden, suche die Controller-Bibliothek. Neuer Versuch alle 3 Sekunden.',
+      m_searching:'Suche den DualSense-Messwert im Speicher. Bewege die Sticks und warte ein paar Sekunden.',
+      m_running:'Beide Sticks loslassen · {n} s', m_complete:'Empfohlener Radius · links {l} / 127 · rechts {r} / 127',
+      m_insufficient:'Zu wenige Messwerte. Versuche es mit verbundenem DualSense erneut.', m_movement:'Zu viel Bewegung während der Messung. Mit losgelassenen Sticks wiederholen.',
+      a_on:'Aktiv im Spiel (PID {p}) · L {l} · R {r}', a_ready:'Spiel erkannt (PID {p}). Bereit zum Anwenden (nutzt den Radius der Regler).',
+      a_noTargets:'Spiel erkannt, aber keine hookbaren Ziele (siehe Protokoll).', a_openGame:'Starte ein Spiel, um die Deadzone darauf anzuwenden.',
+      noResponse:'Keine Antwort von der PS5', waitServer:'Warte auf die Verbindung zum Server.', calFail:'Messung konnte nicht gestartet werden.',
+      copied:'Kopiert', selected:'Text markiert', confirmQuit:'Server auf der PS5 beenden und Port 3333 freigeben?', serverStopped:'Server auf der PS5 beendet', stopped:'Beendet',
+      applying:'Wende an…', appliedOk:'Angewendet.', applyFail:'Anwenden fehlgeschlagen. Siehe Protokoll.', applyNoResp:'Keine Antwort beim Anwenden.',
+      fwTitle:"Firmware", fwInfo:"Erstelle den Bericht, um die Firmware-Details unten anzuzeigen. Du kannst ihn auf dieser Seite kopieren.", fwOk:"Firmware {fw} · Profil {p} · geprüft", fwNo:"Firmware {fw} · kein geprüftes Profil, generisches Profil (Werte von 12.00). Kann funktionieren, wurde auf dieser Firmware aber nicht getestet.", fwReport:"Bericht erstellen", fwCopy:"Bericht kopieren", fwGenerating:"Erstelle Bericht…", fwReady:"Der Bericht kann unten angezeigt und kopiert werden.", fwFail:"Bericht konnte nicht erstellt werden.",
+      saveFail:'Speichern der Datei fehlgeschlagen. Siehe Protokoll.', saveNoResp:'Keine Antwort beim Speichern.', disabling:'Deaktiviere…'
+    }
+  };
+  const HTML_LANG = { en:'en', pt:'pt-BR', es:'es', fr:'fr', de:'de' };
+  let lang = 'en';
+  const t = (key, vars = {}) => (I18N[lang][key] ?? I18N.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
+
+  let state = null;
+  let cfgLoaded = false, autoBusy = false, langBusy = false;
+  let liveAxes = null;   // latest stick axes from the fast poll
+  let logRevision = -1;
+  let lastCalibration = 'idle';
+  let transient = { measure:null, apply:null, auto:null, fw:null };  // action messages (i18n keys) override the status until the next state update
+  let fwUntil = 0;  // keep the report message visible until this time
+
+  function applyLang(code) {
+    if (!I18N[code]) code = 'en';
+    lang = code;
+    document.documentElement.lang = HTML_LANG[code];
+    document.title = t('title');
+    byId('lang').value = code;
+    document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+    document.querySelectorAll('[data-i18n-aria]').forEach((el) => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
+    logRevision = -1;  // the log box has data-i18n, so redraw it with the actual log entries
+    if (state) render(state); else if (byId('quit').disabled) byId('quit').textContent = t('stopped');
+  }
+  function stickPreview(index) {
+    const angle = byId(`direction${index}`).valueAsNumber;
+    const width = byId(`aperture${index}`).valueAsNumber;
+    return {
+      enabled: byId(`shape${index}`).value === 'cone',
+      direction: Math.round(Math.min(359, Math.max(0, Number.isFinite(angle) ? angle : 0))),
+      aperture: Math.round(Math.min(180, Math.max(1, Number.isFinite(width) ? width : 40)))
+    };
+  }
+
+  function insidePreview(x, y, radius, cone) {
+    if (radius <= 0 || Math.hypot(x, y) > radius) return false;
+    if (!cone.enabled || (x === 0 && y === 0)) return true;
+    const offset = Math.atan2(y, x) - (cone.direction - 90) * Math.PI / 180;
+    const turn = Math.atan2(Math.sin(offset), Math.cos(offset));
+    return Math.abs(turn) <= cone.aperture * Math.PI / 360 + 1e-12;
+  }
+
+  function draw(index, axes, deadzone, cone) {
+    const canvas = byId(`canvas${index}`);
+    const size = Math.max(1, canvas.clientWidth);
+    const pixels = Math.round(size * Math.min(window.devicePixelRatio || 1, 2));
+    if (canvas.width !== pixels || canvas.height !== pixels) canvas.width = canvas.height = pixels;
+    const ctx = canvas.getContext('2d');
+    const center = pixels / 2;
+    const radius = center * .90;
+    ctx.clearRect(0, 0, pixels, pixels);
+    ctx.lineWidth = Math.max(1, pixels / 205);
+
+    const circle = (x, y, r, color, fill) => {
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, 2 * Math.PI);
+      if (fill) { ctx.fillStyle = color; ctx.fill(); }
+      else { ctx.strokeStyle = color; ctx.stroke(); }
+    };
+    circle(center, center, radius, '#121814', true);
+    for (const part of [.25, .5, .75, 1]) circle(center, center, part * radius, part === 1 ? '#48564b' : '#2b392f', false);
+    ctx.strokeStyle = '#3b4a3e';
+    ctx.beginPath();
+    ctx.moveTo(center - radius, center); ctx.lineTo(center + radius, center);
+    ctx.moveTo(center, center - radius); ctx.lineTo(center, center + radius); ctx.stroke();
+    if (deadzone > 0) {
+      const extent = radius * deadzone / 127;
+      if (cone.enabled) {
+        const aim = (cone.direction - 90) * Math.PI / 180;
+        const half = cone.aperture * Math.PI / 360;
+        ctx.beginPath();
+        ctx.moveTo(center, center);
+        ctx.arc(center, center, extent, aim - half, aim + half);
+        ctx.closePath();
+        ctx.fillStyle = '#c6ee891d';
+        ctx.strokeStyle = '#9cb776';
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        circle(center, center, extent, '#c6ee891d', true);
+        circle(center, center, extent, '#9cb776', false);
+      }
+    }
+    if (!axes) return;
+    const x = axes[index * 2] - STICK_CENTER;
+    const y = axes[index * 2 + 1] - STICK_CENTER;
+    const distance = Math.hypot(x, y);
+    const outerScale = radius / Math.max(127, distance);
+    const px = center + x * outerScale;
+    const py = center + y * outerScale;
+    const blocked = insidePreview(x, y, deadzone, cone);
+    const dot = Math.max(2.5, pixels / 59);
+    circle(px, py, dot, '#f3f8f3', true);
+    ctx.lineWidth *= 1.7;
+    circle(blocked ? center : px, blocked ? center : py, dot * 1.75, '#c6ee89', false);
+  }
+
+  function renderAxes() {
+    for (let i = 0; i < 4; i++) {
+      const value = liveAxes?.[i];
+      const delta = value == null ? 0 : value - STICK_CENTER;
+      byId(`axis${i}`).textContent = value ?? '—';
+      const readout = byId(`axisDelta${i}`);
+      readout.textContent = value == null ? '' : `(${delta > 0 ? '+' : ''}${delta})`;
+      readout.dataset.direction = delta > 0 ? 'positive' : delta < 0 ? 'negative' : 'neutral';
+    }
+    for (let i = 0; i < 2; i++) {
+      const radius = Number(byId(`radius${i}`).value);
+      byId(`value${i}`).textContent = `${radius} / 127`;
+      const cone = stickPreview(i);
+      byId(`cone${i}`).hidden = !cone.enabled;
+      draw(i, liveAxes, radius, cone);
+    }
+  }
+
+  function render(data) {
+    const live = data.status === 'live';
+    state = data;
+    byId('status').textContent = I18N.en['st_' + data.status] ? t('st_' + data.status) : data.status;
+    byId('status').dataset.live = live;
+    byId('calibrate').disabled = !live || data.calibration === 'running';
+    byId('metrics').textContent = t('metrics', { s:data.samples, t:data.timestampChanges, v:data.version });
+    if (data.logRevision !== logRevision) {
+      const logs = byId('logs');
+      const scrollToEnd = logs.scrollHeight - logs.clientHeight - logs.scrollTop < 20;
+      logs.textContent = data.logs.join('\n') || t('noEvents');
+      if (scrollToEnd) logs.scrollTop = logs.scrollHeight;
+      byId('copy').disabled = !data.logs.length;
+      logRevision = data.logRevision;
+    }
+    if (!cfgLoaded && data.cfgRadius) {
+      /* use the saved slider and toggle values from the first response */
+      data.cfgRadius.forEach((radius, i) => { byId(`radius${i}`).value = radius; });
+      data.cfgCone?.forEach((cone, i) => {
+        byId(`shape${i}`).value = cone.enabled ? 'cone' : 'circle';
+        byId(`direction${i}`).value = cone.direction;
+        byId(`aperture${i}`).value = cone.aperture;
+      });
+      cfgLoaded = true;
+      if (data.lang && data.lang !== lang) { applyLang(data.lang); return; }
+    }
+    if (!langBusy && data.lang && data.lang !== lang) { applyLang(data.lang); return; }
+    if (!autoBusy) byId('auto').checked = !!data.auto;
+    const savedCone = !!data.cfgCone?.some(cone => cone.enabled);
+    const previewCone = stickPreview(0).enabled || stickPreview(1).enabled;
+    byId('autoStatus').textContent = transient.auto ? t(transient.auto)
+      : savedCone && data.auto ? t('coneAuto')
+      : t(data.auto ? 'autoOn' : 'autoOff', { l:data.cfgRadius[0], r:data.cfgRadius[1] });
+    if (data.calibration === 'complete' && lastCalibration !== 'complete') {
+      data.recommended.forEach((radius, i) => { if (radius >= 0) byId(`radius${i}`).value = radius; });
+    }
+    const measurement = {
+      idle: live ? t('m_idle') : (I18N.en['m_' + data.status] ? t('m_' + data.status) : t('waitPad')),
+      running: t('m_running', { n:Math.ceil(data.remainingMs / 1000) }),
+      complete: t('m_complete', { l:data.recommended[0], r:data.recommended[1] }),
+      insufficient: t('m_insufficient'),
+      movement: t('m_movement')
+    };
+    byId('measureStatus').textContent = transient.measure ? t(transient.measure) : (measurement[data.calibration] || '');
+    lastCalibration = data.calibration;
+    if (data.fw) {
+      byId('fwStatus').dataset.ok = data.fwVerified;
+      byId('fwStatus').textContent = transient.fw ? t(transient.fw, { fw:data.fw })
+        : t(data.fwVerified ? 'fwOk' : 'fwNo', { fw:data.fw, p:data.fwProfile });
+    }
+    byId('apply').disabled = !data.hookReady || previewCone || savedCone;
+    byId('disable').disabled = !data.applied;
+    byId('applyStatus').textContent = transient.apply ? t(transient.apply)
+      : previewCone ? t(data.applied ? 'conePreviewActive' : 'conePreview')
+      : savedCone ? t('coneSaveCircle')
+      : data.applied ? t('a_on', { p:data.gamePid, l:data.appliedRadius[0], r:data.appliedRadius[1] })
+      : data.hookReady ? t('a_ready', { p:data.gamePid })
+      : t(data.gamePid > 0 ? 'a_noTargets' : 'a_openGame');
+    renderAxes();
+  }
+
+  async function pollState() {
+    try {
+      const response = await fetch('/api/state', { cache:'no-store', signal:AbortSignal.timeout(1800) });
+      if (!response.ok) throw Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      transient = { measure:null, apply:null, auto:null, fw:Date.now() < fwUntil ? transient.fw : null };
+      render(data);
+    } catch {
+      state = null;
+      logRevision = -1;
+      byId('status').textContent = t('noResponse');
+      byId('status').dataset.live = false;
+      byId('calibrate').disabled = true;
+      byId('measureStatus').textContent = t('waitServer');
+    } finally { setTimeout(pollState, state ? 300 : 900); }
+  }
+
+  // poll only the axes and request another small response as soon as this one returns
+  async function pollAxes() {
+    const start = performance.now();
+    try {
+      const response = await fetch('/api/axes', { cache:'no-store', signal:AbortSignal.timeout(1000) });
+      if (response.ok) {
+        const data = await response.json();
+        liveAxes = data.live ? data.axes : null;
+      }
+    } catch { /* keep the last value for one frame */ }
+    const elapsed = performance.now() - start;
+    setTimeout(pollAxes, Math.max(6, 16 - elapsed));
+  }
+
+  // redraw at the display refresh rate independently of the network
+  function frame() { renderAxes(); requestAnimationFrame(frame); }
+
+  byId('calibrate').addEventListener('click', async () => {
+    byId('calibrate').disabled = true;
+    try {
+      const response = await fetch('/api/calibrate', { method:'POST', headers:{'X-Diagnostic-Action':'calibrate'}, signal:AbortSignal.timeout(1800) });
+      if (!response.ok) throw Error(await response.text());
+      lastCalibration = 'running';
+    } catch {
+      transient.measure = 'calFail'; byId('measureStatus').textContent = t('calFail');
+    }
+  });
+
+  byId('copy').addEventListener('click', async () => {
+    const log = byId('logs');
+    let copied = false;
+    try { if (navigator.clipboard) { await navigator.clipboard.writeText(log.textContent); copied = true; } } catch {}
+    if (!copied) {
+      const selected = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(log);
+      selected.removeAllRanges(); selected.addRange(range);
+      try { copied = document.execCommand('copy'); } catch {}
+      if (copied) selected.removeAllRanges();
+    }
+    byId('copy').textContent = t(copied ? 'copied' : 'selected');
+    setTimeout(() => { byId('copy').textContent = t('copy'); }, 1800);
+  });
+  byId('quit').addEventListener('click', async () => {
+    if (!confirm(t('confirmQuit'))) return;
+    byId('quit').disabled = true;
+    try {
+      await fetch('/api/quit', { method:'POST', headers:{'X-Diagnostic-Action':'quit'}, signal:AbortSignal.timeout(1800) });
+    } catch {}
+    byId('status').textContent = t('serverStopped');
+    byId('status').dataset.live = false;
+    byId('quit').textContent = t('stopped');
+  });
+  byId('apply').addEventListener('click', async () => {
+    const l = Number(byId('radius0').value), r = Number(byId('radius1').value);
+    byId('apply').disabled = true;
+    transient.apply = 'applying'; byId('applyStatus').textContent = t('applying');
+    try {
+      const res = await fetch(`/api/apply?l=${l}&r=${r}`, { method:'POST', headers:{'X-Diagnostic-Action':'apply'}, signal:AbortSignal.timeout(4000) });
+      transient.apply = res.ok ? 'appliedOk' : 'applyFail';
+    } catch { transient.apply = 'applyNoResp'; }
+    byId('applyStatus').textContent = t(transient.apply);
+  });
+
+  async function saveConfig(autoOn) {
+    const l = Number(byId('radius0').value), r = Number(byId('radius1').value);
+    autoBusy = true;
+    try {
+      const left = stickPreview(0), right = stickPreview(1);
+      const shapes = `&lm=${+left.enabled}&la=${left.direction}&lw=${left.aperture}&rm=${+right.enabled}&ra=${right.direction}&rw=${right.aperture}`;
+      const res = await fetch(`/api/config?auto=${autoOn ? 1 : 0}&l=${l}&r=${r}${shapes}`, { method:'POST', headers:{'X-Diagnostic-Action':'config'}, signal:AbortSignal.timeout(4000) });
+      if (!res.ok) transient.auto = 'saveFail';
+    } catch { transient.auto = 'saveNoResp'; }
+    autoBusy = false;
+    if (transient.auto) byId('autoStatus').textContent = t(transient.auto);
+  }
+  byId('auto').addEventListener('change', () => saveConfig(byId('auto').checked));
+  byId('save').addEventListener('click', () => saveConfig(byId('auto').checked));
+  byId('disable').addEventListener('click', async () => {
+    byId('disable').disabled = true;
+    transient.apply = 'disabling'; byId('applyStatus').textContent = t('disabling');
+    try {
+      await fetch('/api/disable', { method:'POST', headers:{'X-Diagnostic-Action':'disable'}, signal:AbortSignal.timeout(4000) });
+    } catch {}
+  });
+  byId('report').addEventListener('click', async () => {
+    byId('report').disabled = true;
+    transient.fw = 'fwGenerating'; fwUntil = Date.now() + 10000; byId('fwStatus').textContent = t('fwGenerating');
+    let ok = false;
+    try {
+      const res = await fetch('/api/report', { method:'POST', headers:{'X-Diagnostic-Action':'report'}, signal:AbortSignal.timeout(8000) });
+      if (res.ok) {
+        byId('reportText').textContent = await res.text();
+        byId('reportText').classList.add('shown');
+        byId('copyReport').disabled = false;
+        ok = true;
+      }
+    } catch {}
+    transient.fw = ok ? 'fwReady' : 'fwFail'; fwUntil = Date.now() + 6000;
+    byId('fwStatus').textContent = t(transient.fw);
+    if (state) render(state);
+    byId('report').disabled = false;
+  });
+  byId('copyReport').addEventListener('click', async () => {
+    const text = byId('reportText').textContent;
+    let copied = false;
+    try { if (navigator.clipboard) { await navigator.clipboard.writeText(text); copied = true; } } catch {}
+    if (!copied) {
+      const range = document.createRange(); range.selectNodeContents(byId('reportText'));
+      const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+      try { copied = document.execCommand('copy'); } catch {}
+      if (copied) sel.removeAllRanges();
+    }
+    byId('copyReport').textContent = t(copied ? 'copied' : 'selected');
+    setTimeout(() => { byId('copyReport').textContent = t('fwCopy'); }, 1800);
+  });
+  byId('lang').addEventListener('change', async () => {
+    const code = byId('lang').value;
+    applyLang(code);
+    langBusy = true;
+    try {
+      await fetch(`/api/lang?code=${code}`, { method:'POST', headers:{'X-Diagnostic-Action':'lang'}, signal:AbortSignal.timeout(4000) });
+    } catch {}
+    langBusy = false;
+  });
+  for (let i = 0; i < 2; i++) {
+    byId(`radius${i}`).addEventListener('input', renderAxes);
+    byId(`shape${i}`).addEventListener('change', () => state ? render(state) : renderAxes());
+    byId(`direction${i}`).addEventListener('input', renderAxes);
+    byId(`aperture${i}`).addEventListener('input', renderAxes);
+  }
+  window.addEventListener('resize', renderAxes);
+  applyLang('en');
+  renderAxes();
+  pollState();
+  pollAxes();
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>
